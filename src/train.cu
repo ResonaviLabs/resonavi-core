@@ -23,6 +23,18 @@ void barrier(string name){
     if(env&&string(env)=="1"){string v;require(bool(std::getline(std::cin,v)),"benchmark worker lost controller");}
 #endif
 }
+static int integerOption(const string& flag,const string& value){
+    size_t end=0;
+    int n=std::stoi(value,&end);
+    require(end==value.size(),"invalid integer for "+flag);
+    return n;
+}
+static double realOption(const string& flag,const string& value){
+    size_t end=0;
+    double n=std::stod(value,&end);
+    require(end==value.size()&&std::isfinite(n),"invalid number for "+flag);
+    return n;
+}
 int run(int argc,const char*const* argv,cudaStream_t s,const std::filesystem::path& root,RvtResultV1* result){
     const auto work=root/"work";
     int steps=20,warm=3,batch=1,initialScale=8,interval=128,workspaceMiB=256;
@@ -38,25 +50,25 @@ int run(int argc,const char*const* argv,cudaStream_t s,const std::filesystem::pa
     for(int i=0;i<argc;i+=2){
         require(i+1<argc,"need argument");
         string flag=argv[i],value=argv[i+1];
-        if(flag=="--steps")steps=std::stoi(value);
-        else if(flag=="--batch")batch=std::stoi(value);
-        else if(flag=="--accum")accum=std::stoi(value);
+        if(flag=="--steps")steps=integerOption(flag,value);
+        else if(flag=="--batch")batch=integerOption(flag,value);
+        else if(flag=="--accum")accum=integerOption(flag,value);
         else if(flag=="--activation-checkpoint"){require(value=="0"||value=="1","invalid checkpoint flag");recompute=value=="1";}
         else if(flag=="--pool-opt"){require(value=="0"||value=="1","invalid pool flag");pool=value=="1";}
         else if(flag=="--precision")precision=value;
         else if(flag=="--scale-mode")mode=value;
-        else if(flag=="--initial-scale")initialScale=std::stoi(value);
+        else if(flag=="--initial-scale")initialScale=integerOption(flag,value);
 #ifdef RVT_SCALER_REFERENCE
-        else if(flag=="--ref-g-scale")referenceG=std::stoi(value);
+        else if(flag=="--ref-g-scale")referenceG=integerOption(flag,value);
 #endif
-        else if(flag=="--growth-interval")interval=std::stoi(value);
-        else if(flag=="--workspace-mib")workspaceMiB=std::stoi(value);
+        else if(flag=="--growth-interval")interval=integerOption(flag,value);
+        else if(flag=="--workspace-mib")workspaceMiB=integerOption(flag,value);
         else if(flag=="--compact-disc"){require(value=="0"||value=="1","expected 0 or 1");compactDisc=value=="1";}
         else if(flag=="--compact"){require(value=="0"||value=="1","invalid --compact");compact=value=="1";}
-        else if(flag=="--warmup")warm=std::stoi(value);
+        else if(flag=="--warmup")warm=integerOption(flag,value);
         else if(flag=="--prefix")prefix=value;
         else if(flag=="--dataset")dataset=value;
-        else if(flag=="--lr")lr=std::stod(value);
+        else if(flag=="--lr")lr=realOption(flag,value);
         else if(flag=="--resume")resume=value;
         else if(flag=="--save-state")checkpoint=value;
         else if(flag=="--graph") {require(value=="0"||value=="1","invalid --graph");graph=value=="1";}

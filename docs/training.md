@@ -20,6 +20,8 @@ The binary tensor format is internal to this example. Use only trusted local wor
 
 ## Controls
 
+The CLI and C API require a complete numeric value for each option. Use whole numbers for counts such as `--batch` and `--steps`. Learning rates accept scientific notation such as `--lr 5e-5`. The trainer rejects `--batch 1.5`, `--lr 0.00005oops` and nonfinite learning rates before training starts.
+
 | Flag | Default | Behavior |
 |---|---:|---|
 | `--batch` | 1 | Physical batch, at most 96 and at most the number of prepared clips |
@@ -40,6 +42,8 @@ The iterator cycles across all available clips. Effective batch sizes can exceed
 The diagnostic loss row is averaged over all microbatches. Audio and debug tensors represent the most recently evaluated generator microbatch, which is the first in input order. The JSON `batch` field and `RvtResultV1.batch` describe the physical batch. `effective_batch`, `processed_clips` and `clips_per_sec` include accumulation. Native checkpoint v3 stores the accumulation factor and validates it before resume. Keep dataset order, precision, learning rate and numerical settings unchanged for reproducible comparisons. Reductions at different physical batch sizes can round differently.
 
 ## 한국어 요약
+
+명령줄과 C API에서 `--batch`와 `--steps` 같은 개수는 정수로 입력합니다. 학습률은 `--lr 5e-5`처럼 지수 표기법으로도 입력할 수 있습니다. `--batch 1.5`, `--lr 0.00005oops`처럼 형식이 잘못되었거나 학습률이 무한대 또는 NaN이면 학습을 시작하기 전에 오류를 반환합니다.
 
 합성 입력을 만든 뒤 위 명령으로 학습과 재개를 확인합니다. `--batch 64 --accum 4`는 64개씩 네 번 처리해 판별기와 생성기를 각각 한 번 갱신합니다. 이 설정에는 최소 64개의 준비된 입력이 필요합니다. 예제의 합성 입력은 2개이므로 예제 명령은 물리 배치 1로 실행합니다.
 
