@@ -1,7 +1,7 @@
 @echo off
 setlocal
 pushd "%~dp0build" || exit /b 1
-for %%T in (tensor_test tensor_cpp_test conv_test adam_test cpp_test) do (
+for %%T in (tensor_test tensor_cpp_test conv_test adam_test cpp_test device_test) do (
     %%T.exe
     if errorlevel 1 exit /b 1
 )

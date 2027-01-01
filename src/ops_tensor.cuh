@@ -41,19 +41,23 @@ inline void finiteArray(const float* data, size_t n) {
         if (!std::isfinite(data[i])) throw std::runtime_error("nonfinite tensor value");
 }
 
-// Per-call resources. The synchronous API never owns caller arrays.
+// Synchronous calls create per-call resources. Device sessions reuse the
+// stream and cuBLAS handle and never allocate a staging arena.
 struct Work {
     cudaStream_t stream = nullptr;
     cublasHandle_t handle = nullptr;
     float* arena = nullptr;
-    Work() { cudaCall(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking)); }
+    bool owns;
+    explicit Work(cudaStream_t borrowed = nullptr) : stream(borrowed), owns(!borrowed) {
+        if (owns) cudaCall(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    }
     Work(const Work&) = delete;
     Work& operator=(const Work&) = delete;
     ~Work() {
         if (stream) cudaStreamSynchronize(stream);
         if (handle) cublasDestroy(handle);
         if (arena) cudaFree(arena);
-        if (stream) cudaStreamDestroy(stream);
+        if (owns && stream) cudaStreamDestroy(stream);
     }
     void allocate(size_t n) { cudaCall(cudaMalloc(&arena, n*sizeof(float))); }
     void enableBlas() {
@@ -77,7 +81,8 @@ struct Work {
     }
 };
 
-inline void matmul(const RvtMatmulV1& c, const RvtMatmulBuffersV1& b) {
+struct MatrixSize { size_t x, w, y; };
+inline MatrixSize validateMatrix(const RvtMatmulV1& c, const RvtMatmulBuffersV1& b) {
     const int m = c.m, n = c.n, k = c.k;
     check(m > 0 && n > 0 && k > 0 && uint32_t(c.transpose_x) <= 1 && uint32_t(c.transpose_w) <= 1,
           "invalid matrix dimensions or transpose flags");
@@ -87,31 +92,52 @@ inline void matmul(const RvtMatmulV1& c, const RvtMatmulBuffersV1& b) {
     check(b.x && b.w && b.y && b.x_count >= nx && b.w_count >= nw && b.y_count >= ny,
           "missing or undersized matrix buffer");
     check(bool(b.dy) == bool(b.dx || b.dw), "supply dy together with dx or dw");
+    return {nx, nw, ny};
+}
+
+// Both interfaces execute the same arithmetic on device addresses.
+inline void enqueueMatrix(Work& r, const RvtMatmulV1& c,
+                          const float* x, const float* w, const float* dy,
+                          float* y, float* dx, float* dw) {
+    const int m = c.m, n = c.n, k = c.k;
+    const bool tx = c.transpose_x != 0, tw = c.transpose_w != 0;
+    r.mm(m, n, k, x, tx, w, tw, y);
+    if (dx) {
+        if (tx) r.mm(k, m, n, w, tw, dy, true, dx);
+        else    r.mm(m, k, n, dy, false, w, !tw, dx);
+    }
+    if (dw) {
+        if (tw) r.mm(n, k, m, dy, true, x, tx, dw);
+        else    r.mm(k, n, m, x, !tx, dy, false, dw);
+    }
+}
+
+inline void matmul(const RvtMatmulV1& c, const RvtMatmulBuffersV1& b) {
+    const auto [nx, nw, ny] = validateMatrix(c, b);
     finiteArray(b.x, nx); finiteArray(b.w, nw); finiteArray(b.dy, ny);
     Work r;
     r.enableBlas();
     r.allocate(nx + nw + ny + (b.dy ? ny : 0) + (b.dx ? nx : 0) + (b.dw ? nw : 0));
     float *x = r.arena, *w = x + nx, *y = w + nw;
-    const bool tx = c.transpose_x != 0, tw = c.transpose_w != 0;
+    float *dy = b.dy ? y + ny : nullptr;
+    float *dx = b.dx ? dy + ny : nullptr;
+    float *dw = b.dw ? dy + ny + (b.dx ? nx : 0) : nullptr;
     r.put(x, b.x, nx); r.put(w, b.w, nw);
-    r.mm(m, n, k, x, tx, w, tw, y);
-    if (b.dy) {
-        float *dy = y + ny, *dx = dy + ny, *dw = dx + (b.dx ? nx : 0);
-        r.put(dy, b.dy, ny);
-        if (b.dx) {
-            if (tx) r.mm(k, m, n, w, tw, dy, true, dx);
-            else    r.mm(m, k, n, dy, false, w, !tw, dx);
-            r.get(b.dx, dx, nx);
-        }
-        if (b.dw) {
-            if (tw) r.mm(n, k, m, dy, true, x, tx, dw);
-            else    r.mm(k, n, m, x, !tx, dy, false, dw);
-            r.get(b.dw, dw, nw);
-        }
-    }
+    if (dy) r.put(dy, b.dy, ny);
+    enqueueMatrix(r, c, x, w, dy, y, dx, dw);
+    if (dx) r.get(b.dx, dx, nx);
+    if (dw) r.get(b.dw, dw, nw);
     r.get(b.y, y, ny);
     cudaCall(cudaStreamSynchronize(r.stream));
     finiteArray(b.y, ny); finiteArray(b.dx, nx); finiteArray(b.dw, nw);
+}
+
+inline void validateActivation(int kind, float slope, uint32_t count,
+                               const float* x, const float* dy, float* y, float* dx) {
+    check(kind >= RVT_ACT_RELU && kind <= RVT_ACT_SIGMOID, "invalid activation kind");
+    check(kind != RVT_ACT_LEAKY_RELU || std::isfinite(slope), "nonfinite LeakyReLU slope");
+    check(count && count <= INT32_MAX-255 && x && y && bool(dy) == bool(dx),
+          "invalid activation count or buffers");
 }
 
 static __global__ void activate(int kind, float slope, int n, const float* x, const float* dy,
@@ -155,10 +181,7 @@ extern "C" RVT_API int rvt_activation_v1(int32_t kind, float slope, uint32_t cou
                                           char* error, uint32_t len) {
     return rvt_tensor::invoke(error, len, [&] {
         using namespace rvt_tensor;
-        check(kind >= RVT_ACT_RELU && kind <= RVT_ACT_SIGMOID, "invalid activation kind");
-        check(kind != RVT_ACT_LEAKY_RELU || std::isfinite(slope), "nonfinite LeakyReLU slope");
-        check(count && count <= INT32_MAX-255 && x && y && bool(dy) == bool(dx),
-              "invalid activation count or buffers");
+        validateActivation(kind, slope, count, x, dy, y, dx);
         finiteArray(x, count); finiteArray(dy, count);
         Work r;
         const size_t n = count;

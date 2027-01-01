@@ -15,9 +15,11 @@ pushd build || exit /b 1
 set "GEN=-gencode=arch=compute_80,code=sm_80 -gencode=arch=compute_120,code=sm_120 -gencode=arch=compute_80,code=compute_80"
 if defined RVT_ARCH set "GEN=-arch=%RVT_ARCH%"
 set "FLAGS=-std=c++17 %GEN% -I../include -DNOMINMAX -O3 -Xcompiler /utf-8,/MT --ftz=false --fmad=true --prec-div=true --cudart shared"
-nvcc %FLAGS% -DRVT_BUILD_DLL -shared ../src/train.cu -lcublas -lcufft -o resonavi_core.dll
+nvcc %FLAGS% -DRVT_BUILD_DLL -shared ../src/train.cu -lcublas -lcufft -lcuda -o resonavi_core.dll
 if errorlevel 1 exit /b 1
-nvcc %FLAGS% ../src/train.cu -lcublas -lcufft -o train.exe
+nvcc %FLAGS% ../src/train.cu -lcublas -lcufft -lcuda -o train.exe
+if errorlevel 1 exit /b 1
+nvcc %FLAGS% ../tests/device.cu resonavi_core.lib -o device_test.exe
 if errorlevel 1 exit /b 1
 set "CLFLAGS=/nologo /O2 /MT /utf-8 /I..\include"
 for %%F in (adam_test conv_test tensor_test trainer_test) do (

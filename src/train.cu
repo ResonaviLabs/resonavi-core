@@ -328,6 +328,7 @@ struct TrainingStream {
 #include "ops_conv.cuh"
 #include "ops_adam.cuh"
 #include "ops_tensor.cuh"
+#include "ops_device.cuh"
 extern "C" RVT_API int rvt_train_v1(const char* root,int argc,const char*const* argv,
                                     RvtResultV1* result,char* error,uint32_t len){
     auto fail=[&](const char* message){

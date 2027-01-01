@@ -4,7 +4,11 @@
 
 Windows x64에서 C11과 C++17로 CUDA 연산을 호출하는 실험용 라이브러리입니다. 행렬곱과 합성곱, 활성화 함수, AdamW에는 음성 모델이 필요하지 않습니다. RVC v2 학습 예제를 함께 제공합니다. 실행에 Python과 PyTorch가 필요하지 않습니다.
 
-[미리 보기 SDK](https://github.com/ResonaviLabs/resonavi-core/releases) · [C 헤더](include/) · [학습 방법](docs/training.md) · [검사 코드](tests/)
+**프리뷰 3**에서는 FP32 행렬곱, 활성화 함수와 역전파에 GPU 버퍼를 직접 전달할 수 있습니다. [GPU 버퍼 연결 방법과 성능 비교](docs/device.ko.md) 및 [기존 PyTorch 대비 학습 속도와 GPU 메모리 사용량](docs/core-bench.ko.md)을 제공합니다.
+
+마이크 입력과 RVC `.pth` 로딩, 실시간 음성 출력을 포함하는 변환 엔진은 [Voice Studio Native](https://github.com/ResonaviLabs/voice-studio-native)에서 별도로 제공합니다.
+
+[Windows SDK 다운로드](https://github.com/ResonaviLabs/resonavi-core/releases/tag/v0.1.0-preview.3) · [C 헤더](include/) · [학습 방법](docs/training.md) · [검사 코드](tests/)
 
 ## C++로 행렬곱과 역전파 실행하기
 
@@ -36,14 +40,15 @@ bin\dot.exe
 
 | 기능 | 헤더 | 지원 내용 |
 |---|---|---|
+| CUDA 세션 | [device_api.h](include/device_api.h) | 호출자가 가진 GPU 버퍼를 직접 전달하며 스트림과 cuBLAS 핸들을 재사용합니다. |
 | 행렬곱 | [tensor_api.h](include/tensor_api.h) | 행 우선 FP32, 입력별 전치 및 선택적 역전파 |
 | 활성화 함수 | [tensor_api.h](include/tensor_api.h) | ReLU, LeakyReLU, GELU, SiLU, tanh, sigmoid의 순전파와 역전파 |
 | 1차원 합성곱 | [ops_api.h](include/ops_api.h) | 일반·그룹·전치 합성곱, 편향과 선택적 역전파, 조건에 따른 FP16·BF16 |
 | AdamW | [adam_api.h](include/adam_api.h) | 가중치와 두 모멘트를 GPU에 유지하며 계수는 고정합니다. |
 | RVC 학습 | [train_api.h](include/train_api.h) | 48 kHz v2 F0 모델, 기울기 누적, 활성화 체크포인팅, 메모리 풀 공유, 학습 재개 |
-| C++ | [resonavi.hpp](include/resonavi.hpp) | 벡터 기반 함수, 오류 예외 처리, AdamW 자원 관리 |
+| C++ | [resonavi.hpp](include/resonavi.hpp) | 벡터 기반 함수, 오류 예외 처리, Device와 AdamW 자원 관리 |
 
-모든 호출은 동기식입니다. 호출자가 연속된 호스트 메모리를 제공하며 크기는 원소 개수로 전달합니다. C 함수의 반환값이 0이 아니면 오류 메시지를 확인하고 출력을 폐기합니다. C++ 래퍼는 예외를 던집니다. 독립 연산은 호출마다 메모리 할당과 전송 비용이 듭니다. 학습기는 GPU에 연산 상태를 유지합니다. 임의 계산 그래프 구성, 범용 자동미분, CPU 백엔드와 Python 모델 파일 직접 로드는 지원하지 않습니다.
+기존 함수는 연속된 호스트 배열을 받아 동기식으로 처리합니다. 새 `rvt_device_*` 연산은 CUDA 스트림에서 비동기식으로 실행합니다. 호스트에서 결과를 사용하기 전에 `rvt_device_sync_v1`으로 완료를 확인합니다. 크기는 원소 개수로 전달합니다. C 함수의 반환값이 0이 아니면 오류 메시지를 확인하고 출력을 폐기합니다. C++ 래퍼는 예외를 던집니다. 호스트 배열을 받는 개별 연산은 호출마다 메모리 할당과 전송 비용이 듭니다. 학습기는 GPU에 연산 상태를 유지합니다. 임의 계산 그래프 구성, 범용 자동미분, CPU 백엔드와 Python 모델 파일 직접 로드는 지원하지 않습니다.
 
 ## 소스 빌드 및 검사
 
@@ -52,6 +57,7 @@ Visual Studio 2022의 x64 C++ 빌드 도구와 CUDA Toolkit 12.8을 사용합니
 ```bat
 build.cmd
 test.cmd
+build\device_test.exe --benchmark
 ```
 
 검사를 실행할 때마다 `build`에 합성 입력과 결과를 담는 새 폴더가 생성됩니다. [기울기 누적 검사](tests/verify_accumulation.py)는 선택 사항이며 Python 3.10 이상과 수 GiB의 임시 공간을 사용합니다.

@@ -5,6 +5,7 @@
 #include "ops_api.h"
 #include "adam_api.h"
 #include "tensor.hpp"
+#include "device_api.h"
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -33,6 +34,37 @@ inline void conv1d(const RvtConv1dV1& config,const RvtConvBuffersV1& buffers){
     char error[512]{};
     if(rvt_conv1d_v1(&config,&buffers,error,sizeof(error)))throw std::runtime_error(error);
 }
+// GPU pointers are borrowed until the stream finishes. Call sync() to
+// surface asynchronous errors before consuming results on another stream.
+class Device {
+    RvtDeviceV1* session_ = nullptr;
+public:
+    explicit Device(void* borrowedStream = nullptr) {
+        char error[512]{};
+        if (rvt_device_open_v1(borrowedStream, &session_, error, sizeof(error)))
+            throw std::runtime_error(error);
+    }
+    ~Device() { if (session_) rvt_device_close_v1(session_, nullptr, 0); }
+    Device(const Device&) = delete;
+    Device& operator=(const Device&) = delete;
+    Device(Device&& rhs) noexcept : session_(std::exchange(rhs.session_, nullptr)) {}
+    void matmul(const RvtMatmulV1& config, const RvtMatmulBuffersV1& buffers) {
+        char error[512]{};
+        if (rvt_device_matmul_v1(session_, &config, &buffers, error, sizeof(error)))
+            throw std::runtime_error(error);
+    }
+    void activation(int32_t kind, float slope, uint32_t count,
+                    const float* x, const float* dy, float* y, float* dx) {
+        char error[512]{};
+        if (rvt_device_activation_v1(session_, kind, slope, count, x, dy, y, dx, error, sizeof(error)))
+            throw std::runtime_error(error);
+    }
+    void sync() {
+        char error[512]{};
+        if (rvt_device_sync_v1(session_, error, sizeof(error)))
+            throw std::runtime_error(error);
+    }
+};
 class AdamW {
     RvtAdamV1* state_=nullptr;
     uint32_t count_=0;
